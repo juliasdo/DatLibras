@@ -67,6 +67,8 @@ let modeloIA = null;
 let modeloMovimentos = null;
 let tentativaMovimento = null;
 let audioMovimento = null;
+let ultimoAvisoMao = "";
+let inicioMaoInvalida = null;
 
 function prepararAudioMovimento() {
     try {
@@ -307,26 +309,55 @@ function distanciaMovimento(a,b) {
     return Math.sqrt(soma);
 }
 
+
 function reconhecerMovimento(entrada) {
-    const m=modeloMovimentos;
-    const vizinhos=m.amostras.map((a,i)=>({letra:m.rotulos[i],distancia:distanciaMovimento(a,entrada)})).sort((a,b)=>a.distancia-b.distancia);
-    const votos=new Map();
-    for(const v of vizinhos.slice(0,m.k)) votos.set(v.letra,(votos.get(v.letra)||0)+1);
-    const [letra,total]=[...votos].sort((a,b)=>b[1]-a[1])[0];
-    // Limite experimental: distância do vizinho mais próximo da classe,
-    // comparada às distâncias internas de treino (não é confiança calibrada).
-    const classe=m.amostras.filter((_,i)=>m.rotulos[i]===letra);
-    const limites=classe.map((a,i)=>Math.min(...classe.filter((_,j)=>i!==j).map(b=>distanciaMovimento(a,b))));
-    const limite=Math.max(...limites)*1.25;
-    const perto=vizinhos.find(v=>v.letra===letra).distancia;
-    const aceito = total > m.k/2 && Number.isFinite(limite) && perto <= limite;
-    console.log("[DatLibras] Diagnostico KNN", JSON.stringify({
-        alvo: letraSelecionada, estimada: letra, votos: total, k: m.k,
-        distancia: perto, limite, aceito,
-        motivo: aceito ? "aceito" : total <= m.k/2 ? "sem maioria" : "distancia acima do limite"
-    }));
+    const m = modeloMovimentos;
+
+    if (!m || !entrada) return null;
+
+    const limite = m.limite_distancia;
+
+    if (!Number.isFinite(limite) || limite < 0) {
+        console.error("Limite de distancia invalido");
+        return null;
+    }
+
+    const vizinhos = m.amostras.map((a, i) => ({
+        letra: m.rotulos[i],
+        distancia: distanciaMovimento(a, entrada)
+    })).sort((a, b) => a.distancia - b.distancia);
+
+    const proximos = vizinhos.slice(0, m.k);
+    const votos = new Map();
+
+    for (const v of proximos) {
+        votos.set(v.letra, (votos.get(v.letra) || 0) + 1);
+    }
+
+    const [letra, total] = [...votos]
+        .sort((a, b) => b[1] - a[1])[0];
+
+    const distancia = proximos.reduce(
+        (soma, v) => soma + v.distancia, 0
+    ) / proximos.length;
+
+    const aceito =
+        total > m.k / 2 &&
+        Number.isFinite(distancia) &&
+        distancia <= limite;
+
+    console.log("[DatLibras] Diagnostico KNN", {
+        alvo: letraSelecionada,
+        estimada: letra,
+        votos: total,
+        distancia: distancia,
+        limite: limite,
+        aceito: aceito
+    });
+
     return aceito ? letra : null;
 }
+
 
 function corrigirMovimento(mao, lado, largura, altura) {
     if(!modeloMovimentos) { statusCamera.textContent="Modelo de movimentos indisponível"; return; }
@@ -604,17 +635,77 @@ function onResults(results) {
 
     ctx.restore();
 
-    if (mao) {
-        if (letrasComMovimento.includes(letraSelecionada)) {
-            const bruto = results.multiHandedness?.[0]?.label;
-            const lado = bruto === "Left" ? "Right" : bruto === "Right" ? "Left" : null;
-            corrigirMovimento(mao, lado, w, h);
-        } else {
-            corrigirGesto(mao);
-        }
-    } else {
-        reiniciarTentativa();
+
+
+const quantidadeMaos = results.multiHandLandmarks?.length || 0;
+
+if (!mao) {
+    ultimoAvisoMao = "";
+    inicioMaoInvalida = null;
+    reiniciarTentativa();
+    return;
+}
+
+const bruto = results.multiHandedness?.[0]?.label;
+
+const lado = bruto === "Left" ? "Right" :
+             bruto === "Right" ? "Left" : null;
+
+let aviso = "";
+
+if (quantidadeMaos > 1) {
+    aviso = "Por favor, utilize somente a mão esquerda.";
+} else if (lado === "Right") {
+    aviso = "Por favor, utilize a mão esquerda para realizar a atividade.";
+} else if (lado !== "Left") {
+    aviso = "Posicione a mão esquerda na câmera.";
+}
+
+if (aviso) {
+
+    ultimaCaptura = null;
+    if (btnCapturar) btnCapturar.disabled = true;
+
+    const agora = performance.now();
+
+    if (inicioMaoInvalida === null) {
+        inicioMaoInvalida = agora;
     }
+
+    // Tolerância durante uma tentativa dinâmica.
+    if (
+        quantidadeMaos === 1 &&
+        tentativaMovimento &&
+        tentativaMovimento.fase !== "resultado" &&
+        agora - inicioMaoInvalida < 500
+    ) {
+        tentativaMovimento.ultimo = agora;
+        statusCamera.textContent = "Verificando a mão...";
+        return;
+    }
+
+    reiniciarTentativa();
+
+    statusCamera.textContent = aviso;
+
+    if (ultimoAvisoMao !== aviso) {
+        ultimoAvisoMao = aviso;
+        falarIA(aviso);
+    }
+
+    return;
+}
+
+inicioMaoInvalida = null;
+ultimoAvisoMao = "";
+
+if (letrasComMovimento.includes(letraSelecionada)) {
+    corrigirMovimento(mao, lado, w, h);
+} else {
+    corrigirGesto(mao);
+}
+
+
 }
 
 // ==========================================
@@ -624,6 +715,8 @@ function onResults(results) {
 async function iniciar() {
     if (camera) return;
     prepararAudioMovimento();
+    ultimoAvisoMao = "";
+    inicioMaoInvalida = null;
 
     if (!navigator.mediaDevices?.getUserMedia) {
         return alert(
@@ -650,7 +743,7 @@ async function iniciar() {
         });
 
         hands.setOptions({
-            maxNumHands: 1,
+            maxNumHands: 2,
             modelComplexity: 1,
             minDetectionConfidence: 0.7,
             minTrackingConfidence: 0.7

@@ -706,3 +706,46 @@ h1,h2,h3{
         height: 300px;
     }
 }
+
+/* COMUNICAÇÃO ESSENCIAL */
+
+.sinal-card {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.sinal-video-frame {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    background: var(--navbar);
+    border: 2px solid var(--lilas);
+    border-radius: 18px;
+    padding: 8px;
+    overflow: hidden;
+    margin-top: 10px;
+}
+
+.sinal-video {
+    display: block;
+    width: 100%;
+    height: 320px;
+    object-fit: contain;
+    object-position: center;
+    border-radius: 12px;
+}
+
+.sinal-card p {
+    min-height: auto;
+}
+
+@media (max-width: 767px) {
+    .sinal-video {
+        height: 300px;
+    }
+
+    .sinal-card {
+        padding: 20px;
+    }
+}
